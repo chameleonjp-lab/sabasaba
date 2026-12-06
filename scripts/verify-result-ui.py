@@ -104,9 +104,35 @@ def verify(url, output, browser_name="chromium"):
           window.testCopies = [];
           Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:async text => {window.testCopies.push(text);}}});
         }''')
+        page.evaluate("""() => {
+          window.nativeShareCalls = [];
+          Object.defineProperty(navigator, 'canShare', {configurable:true,value:payload => Boolean(payload.files?.length)});
+          Object.defineProperty(navigator, 'share', {configurable:true,value:async payload => {
+            window.nativeShareCalls.push({url:payload.url, text:payload.text, type:payload.files[0].type, size:payload.files[0].size});
+            throw new DOMException('cancel', 'AbortError');
+          }});
+        }""")
+        share.click()
+        page.wait_for_function("window.nativeShareCalls.length === 1 && !document.querySelector('[data-testid=share-result]').disabled")
+        assert page.get_by_test_id("result-dialog").is_visible()
+        assert not page.get_by_test_id("save-result-image").is_visible()
+        native = page.evaluate("window.nativeShareCalls[0]")
+        assert native["type"] == "image/png" and native["size"] > 1000
+        assert native["url"] == "https://chameleonjp-lab.github.io/sabasaba/" and "得点" in native["text"]
+        page.evaluate("Object.defineProperty(navigator,'canShare',{configurable:true,value:() => false})")
+        share.click()
+        save = page.get_by_test_id("save-result-image")
+        save.wait_for()
+        info = save.evaluate("""async el => {
+          const blob = await fetch(el.href).then(r => r.blob());
+          const img = await createImageBitmap(blob);
+          return [blob.type,img.width,img.height,el.download];
+        }""")
+        assert info == ["image/png",1200,840,"sabasaba-result.png"], info
+        share = page.get_by_test_id("share-result-open-x")
         share.click(); page.wait_for_function("window.shareIntents.length === 1")
         shared = page.evaluate("new URL(window.shareIntents[0]).searchParams.get(\"text\")")
-        assert "スコア" in shared and "ノヴァ・ソーハロ" in shared and "?result" not in shared
+        assert "得点" in shared and "ノヴァ・ソーハロ" in shared and "?result" not in shared
         assert page.evaluate("window.testCopies.length") == 0
         # A blocked popup copies the same full result text.
         page.evaluate("window.open = () => null")
@@ -121,11 +147,11 @@ def verify(url, output, browser_name="chromium"):
         page.evaluate('''() => {
           window.doubleShareCount=0;
           navigator.clipboard.writeText=() => {window.doubleShareCount++;return new Promise(resolve => {window.finishShare=resolve;});};
-          const button=document.querySelector('[data-testid=share-result]');button.click();button.click();
+          const button=document.querySelector('[data-testid=share-result-open-x]');button.click();button.click();
         }''')
         assert page.evaluate("window.doubleShareCount") == 1
         page.evaluate("window.finishShare()")
-        page.wait_for_function("!document.querySelector('[data-testid=share-result]').disabled")
+        page.wait_for_function("!document.querySelector('[data-testid=share-result-open-x]').disabled")
         page.get_by_test_id("retry-run").click()
         page.get_by_test_id("retry-run").wait_for(state="hidden")
         report.append({"share": "X intent, clipboard, manual fallback, duplicate guard", "replay": "pass"})

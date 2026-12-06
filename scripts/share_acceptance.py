@@ -57,13 +57,24 @@ def accept(page, button, language, screen, output):
             if language in ['ja','en','de']:page.screenshot(path=str(output/f'{prefix}-pressed.png'))
             page.mouse.move(0,0);page.mouse.up()
             count=page.evaluate('window.shareIntents.length')
-            button.tap()
+            if screen == 'result': assert button.evaluate("el=>!el.disabled")
+            if screen == 'result':
+                page.evaluate("Object.defineProperty(navigator,'canShare',{configurable:true,value:() => false})")
+                button.tap()
+                page.get_by_test_id('save-result-image').wait_for()
+                page.get_by_test_id('share-result-open-x').tap()
+            else:
+                button.tap()
             page.wait_for_function('(n)=>window.shareIntents.length===n+1',arg=count,timeout=5000)
             intent=urlsplit(page.evaluate('window.shareIntents.at(-1)'))
             assert intent.scheme=='https' and intent.netloc=='x.com' and intent.path=='/intent/post'
             text=parse_qs(intent.query)['text'][0]
-            assert text.count('#サバサバ')==1 and text.count('#ゲーム制作')==1 and '#サバサバ #ゲーム制作' in text and text.endswith('https://chameleonjp-lab.github.io/sabasaba/')
-            assert '\\n' not in text and text.count('\n')>=2
+            assert text.endswith('https://chameleonjp-lab.github.io/sabasaba/')
+            if screen != 'result' or language == 'ja':
+                assert text.count('#サバサバ')==1 and text.count('#ゲーム制作')==1 and '#サバサバ #ゲーム制作' in text
+            else:
+                assert '#サバサバ' not in text and '#ゲーム制作' not in text
+            assert '\\n' not in text and text.count('\n')>=(2 if screen != 'result' or language == 'ja' else 1)
             assert '確認用' not in text and 'ランキング' not in text
             non_url=re.sub(r'https?://[^\s]+','',text)
             weighted=23+sum(1 if ord(c)<=0x10ff or 0x2000<=ord(c)<=0x200d or 0x2010<=ord(c)<=0x201f or 0x2032<=ord(c)<=0x2037 else 2 for c in non_url)

@@ -1,0 +1,7 @@
+.result-image-download {
+  display: grid;
+  align-content: center;
+  text-align: center;
+  text-decoration: none;
+  box-sizing: border-box;
+}
