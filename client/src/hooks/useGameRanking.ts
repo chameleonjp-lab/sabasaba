@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { GameMode, GameOutcome, GameSnapshot, ScoreBreakdown } from "@/game/types";
 import { isRankableOutcome } from "@/game/rules";
+import type { AnonymousBatchPayload } from "@/hooks/anonymousStartBatch";
 
 const SUPABASE_URL = "https://mlpnjgezrnhdxsxolyzj.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_drzcy0v97knU6FgjqSgBHw_0A9XPdFM";
@@ -98,7 +99,7 @@ const asFiniteNumber = (value: unknown, fallback = 0) => {
 
 const firstResult = (value: unknown) => Array.isArray(value) ? asRecord(value[0]) : asRecord(value);
 
-const requestRpc = async (rpc: string, body: Record<string, unknown>) => {
+const requestRpc = async (rpc: string, body: Record<string, unknown>, keepalive=false) => {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
@@ -106,6 +107,7 @@ const requestRpc = async (rpc: string, body: Record<string, unknown>) => {
       method: "POST",
       headers: { "Content-Type": "application/json", apikey: SUPABASE_PUBLISHABLE_KEY },
       body: JSON.stringify(body),
+      ...(keepalive ? {keepalive:true} : {}),
       signal: controller.signal,
     });
     const text = await response.text();
@@ -303,6 +305,8 @@ export function useGameRanking() {
     });
   };
 
-  return useMemo(() => ({ enabled: RANKING_ENABLED, startRun, submitRun, retryPendingSubmissions, fetchRanking }), []);
+  const recordAnonymousBatch = (payload: AnonymousBatchPayload) =>
+    requestRpc("sabasaba_anonymous_start_batch_v1", payload, true);
+  return useMemo(() => ({ enabled: RANKING_ENABLED, startRun, submitRun, retryPendingSubmissions, fetchRanking, recordAnonymousBatch }), []);
 }
 

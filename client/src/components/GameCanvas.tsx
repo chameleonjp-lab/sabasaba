@@ -1,6 +1,7 @@
 import {RankingSubmissionError} from "@/hooks/useGameRanking";
 import {ResultCause} from "./ResultCause";
 import { readRankingForRun } from "@/hooks/rankingRead";
+import { createAnonymousStartBatch, SABASABA_ANONYMOUS_BATCH } from "@/hooks/anonymousStartBatch";
 import RankingList from "@/components/RankingList";
 import { t, getLocale } from "@/i18n/runtime";
 import { LANGUAGES, useLanguage, setLanguage } from "@/i18n/runtime";
@@ -429,16 +430,32 @@ export default function GameCanvas() {
     return () => window.clearInterval(timer);
   }, [countdownIsActive, finishRunCountdown]);
 
+  const anonymousBatchRef=useRef<ReturnType<typeof createAnonymousStartBatch>|null>(null);
+  useEffect(()=>{
+    if(previewAutostart||!window.indexedDB)return;
+    const transport=createAnonymousStartBatch(window,ranking.recordAnonymousBatch);
+    anonymousBatchRef.current=transport;
+    const stop=transport.watch();
+    return ()=>{
+      stop();
+      if(anonymousBatchRef.current===transport)anonymousBatchRef.current=null;
+    };
+  },[previewAutostart,ranking]);
   const countedRunRef = useRef<number | null>(null);
   useEffect(() => {
     const runId = rankingRunIdRef.current;
     if (previewAutostart || !runStarted || !sceneReady || countdownRemaining > 0 ||
         snapshot.phase !== "playing" || countedRunRef.current === runId) return;
+    const explicitAnonymous = SABASABA_ANONYMOUS_BATCH && !rankingNameRef.current;
+    if(explicitAnonymous&&snapshot.mode!==activeMode)return;
     countedRunRef.current = runId;
+    // An outbox-owned start never also sends through the common old path.
+    // Named starts deliberately remain on the existing verified proof route.
+    if(explicitAnonymous && anonymousBatchRef.current?.record(activeMode,Date.now()))return;
     const slug = activeMode === "normal" ? "sabasaba_normal" : "sabasaba_endless";
     const playCounterUrl = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
     void import(/* @vite-ignore */ playCounterUrl).then(module => module.recordPlayStart(slug)).catch(() => {});
-  }, [previewAutostart, runStarted, sceneReady, countdownRemaining, snapshot.phase, activeMode]);
+  }, [previewAutostart, runStarted, sceneReady, countdownRemaining, snapshot.phase, snapshot.mode, activeMode]);
 
   const updatePlayerSettings = useCallback((next: PlayerSettings) => {
     const safe = {
