@@ -111,7 +111,7 @@ export function createAnonymousStartBatch(win:Window,rpc:(p:AnonymousBatchPayloa
   if(busy||!isCanonical())return busy;
   busy=(async()=>{
    recover();
-   for(const [key,item] of memory){
+   for(const [key,item] of Array.from(memory.entries())){
     await stores.get(item.mode)?.append(item);
     hasDatabase=true;
     try{
