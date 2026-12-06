@@ -2,6 +2,7 @@
 import os
 import json
 import re
+from playwright.sync_api import expect
 from browser_network_safety import is_ranking_read
 from urllib.parse import urlsplit, parse_qs
 
@@ -39,6 +40,10 @@ def accept(page, button, language, screen, output):
         button.scroll_into_view_if_needed()
         button.evaluate("el=>el.scrollIntoView({block:'center',inline:'center',behavior:'instant'})")
         try:
+            if screen == 'result':
+                # A stable layout can precede asynchronous Canvas PNG encoding.
+                # Wait for the control to become usable, then measure and click it.
+                expect(button).to_be_enabled(timeout=30000)
             button.evaluate(SETTLE)
             m=button.evaluate(MEASURE)
             (output/f'{prefix}.json').write_text(json.dumps(m,ensure_ascii=False),encoding='utf-8')
