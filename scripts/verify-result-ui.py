@@ -3,8 +3,10 @@ Run: pip install playwright==1.55.0; playwright install chromium webkit; pnpm bu
      python scripts/verify-result-ui.py --url http://127.0.0.1:4173/sabasaba/
 """
 import argparse
+import hashlib
 import json
 import re
+import struct
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from browser_network_safety import install_boundary, preview_origin
@@ -108,7 +110,11 @@ def verify(url, output, browser_name="chromium"):
           window.nativeShareCalls = [];
           Object.defineProperty(navigator, 'canShare', {configurable:true,value:payload => Boolean(payload.files?.length)});
           Object.defineProperty(navigator, 'share', {configurable:true,value:async payload => {
-            window.nativeShareCalls.push({url:payload.url, text:payload.text, type:payload.files[0].type, size:payload.files[0].size});
+            const file = payload.files[0];
+            const bytes = await file.arrayBuffer();
+            const sha = await crypto.subtle.digest('SHA-256', bytes);
+            const sha256 = Array.from(new Uint8Array(sha), x => x.toString(16).padStart(2, '0')).join('');
+            window.nativeShareCalls.push({url:payload.url, text:payload.text, type:file.type, size:file.size, sha256});
             throw new DOMException('cancel', 'AbortError');
           }});
         }""")
@@ -123,12 +129,18 @@ def verify(url, output, browser_name="chromium"):
         share.click()
         save = page.get_by_test_id("save-result-image")
         save.wait_for()
-        info = save.evaluate("""async el => {
-          const blob = await fetch(el.href).then(r => r.blob());
-          const img = await createImageBitmap(blob);
-          return [blob.type,img.width,img.height,el.download];
-        }""")
-        assert info == ["image/png",1200,840,"sabasaba-result.png"], info
+        # Use the actual Save action. WebKit's preview boundary may reject
+        # fetching a blob: URL even while the browser download works.
+        with page.expect_download() as received:
+            save.click()
+        download = received.value
+        assert download.suggested_filename == "sabasaba-result.png"
+        image_path = output / "manual-fallback-result.png"
+        download.save_as(image_path)
+        png = image_path.read_bytes()
+        assert png[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
+        assert struct.unpack(">II", png[16:24]) == (1200, 840)
+        assert len(png) == native["size"] and hashlib.sha256(png).hexdigest() == native["sha256"]
         share = page.get_by_test_id("share-result-open-x")
         share.click(); page.wait_for_function("window.shareIntents.length === 1")
         shared = page.evaluate("new URL(window.shareIntents[0]).searchParams.get(\"text\")")
