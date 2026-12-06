@@ -3,8 +3,10 @@ Run: pip install playwright==1.55.0; playwright install chromium webkit; pnpm bu
      python scripts/verify-result-ui.py --url http://127.0.0.1:4173/sabasaba/
 """
 import argparse
+import hashlib
 import json
 import re
+import struct
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from browser_network_safety import install_boundary, preview_origin
@@ -104,9 +106,45 @@ def verify(url, output, browser_name="chromium"):
           window.testCopies = [];
           Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:async text => {window.testCopies.push(text);}}});
         }''')
+        page.evaluate("""() => {
+          window.nativeShareCalls = [];
+          Object.defineProperty(navigator, 'canShare', {configurable:true,value:payload => Boolean(payload.files?.length)});
+          Object.defineProperty(navigator, 'share', {configurable:true,value:async payload => {
+            const file = payload.files[0];
+            const bytes = await file.arrayBuffer();
+            const sha = await crypto.subtle.digest('SHA-256', bytes);
+            const sha256 = Array.from(new Uint8Array(sha), x => x.toString(16).padStart(2, '0')).join('');
+            window.nativeShareCalls.push({url:payload.url, text:payload.text, type:file.type, size:file.size, sha256});
+            throw new DOMException('cancel', 'AbortError');
+          }});
+        }""")
+        share.click()
+        page.wait_for_function("window.nativeShareCalls.length === 1 && !document.querySelector('[data-testid=share-result]').disabled")
+        assert page.get_by_test_id("result-dialog").is_visible()
+        assert not page.get_by_test_id("save-result-image").is_visible()
+        native = page.evaluate("window.nativeShareCalls[0]")
+        assert native["type"] == "image/png" and native["size"] > 1000
+        assert native["url"] == "https://chameleonjp-lab.github.io/sabasaba/" and "得点" in native["text"]
+        page.evaluate("Object.defineProperty(navigator,'canShare',{configurable:true,value:() => false})")
+        share.click()
+        save = page.get_by_test_id("save-result-image")
+        save.wait_for()
+        # Use the actual Save action. WebKit's preview boundary may reject
+        # fetching a blob: URL even while the browser download works.
+        with page.expect_download() as received:
+            save.click()
+        download = received.value
+        assert download.suggested_filename == "sabasaba-result.png"
+        image_path = output / "manual-fallback-result.png"
+        download.save_as(image_path)
+        png = image_path.read_bytes()
+        assert png[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
+        assert struct.unpack(">II", png[16:24]) == (1200, 840)
+        assert len(png) == native["size"] and hashlib.sha256(png).hexdigest() == native["sha256"]
+        share = page.get_by_test_id("share-result-open-x")
         share.click(); page.wait_for_function("window.shareIntents.length === 1")
         shared = page.evaluate("new URL(window.shareIntents[0]).searchParams.get(\"text\")")
-        assert "スコア" in shared and "ノヴァ・ソーハロ" in shared and "?result" not in shared
+        assert "得点" in shared and "ノヴァ・ソーハロ" in shared and "?result" not in shared
         assert page.evaluate("window.testCopies.length") == 0
         # A blocked popup copies the same full result text.
         page.evaluate("window.open = () => null")
@@ -121,11 +159,11 @@ def verify(url, output, browser_name="chromium"):
         page.evaluate('''() => {
           window.doubleShareCount=0;
           navigator.clipboard.writeText=() => {window.doubleShareCount++;return new Promise(resolve => {window.finishShare=resolve;});};
-          const button=document.querySelector('[data-testid=share-result]');button.click();button.click();
+          const button=document.querySelector('[data-testid=share-result-open-x]');button.click();button.click();
         }''')
         assert page.evaluate("window.doubleShareCount") == 1
         page.evaluate("window.finishShare()")
-        page.wait_for_function("!document.querySelector('[data-testid=share-result]').disabled")
+        page.wait_for_function("!document.querySelector('[data-testid=share-result-open-x]').disabled")
         page.get_by_test_id("retry-run").click()
         page.get_by_test_id("retry-run").wait_for(state="hidden")
         report.append({"share": "X intent, clipboard, manual fallback, duplicate guard", "replay": "pass"})

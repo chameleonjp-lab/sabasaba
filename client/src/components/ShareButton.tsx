@@ -10,6 +10,7 @@ type ShareButtonProps = {
   testId: string;
   contextKey: string;
   className?: string;
+  includeDefaultTags?: boolean;
 };
 
 const getShareUrl = () => 'https://chameleonjp-lab.github.io/sabasaba/';
@@ -42,7 +43,7 @@ function openXSharePopup(intent: string) {
   }
 }
 
-export default function ShareButton({ text, label, testId, contextKey, className = "" }: ShareButtonProps) {
+export default function ShareButton({ text, label, testId, contextKey, className = "", includeDefaultTags = true }: ShareButtonProps) {
   const [status, setStatus] = useState("");
   const [pending, setPending] = useState(false);
   const [manualText, setManualText] = useState("");
@@ -100,7 +101,7 @@ export default function ShareButton({ text, label, testId, contextKey, className
   const performShare = async (request: number) => {
     setManualText("");
     const url = getShareUrl();
-    const shareText = buildShareText(text, url);
+    const shareText = includeDefaultTags ? buildShareText(text, url) : `${text.trim()}\n${url}`;
     if (openXSharePopup(buildXIntent(shareText))) {
       showStatus(t('Xの投稿画面を開きました。'), request);
       return;
