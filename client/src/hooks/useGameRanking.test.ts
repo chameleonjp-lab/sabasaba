@@ -1,4 +1,4 @@
-import { createAnonymousStartBatch, SABASABA_ANONYMOUS_BATCH } from "@/hooks/anonymousStartBatch";
+import { createAnonymousStartBatch, isAcceptedStartCoolingDown, SABASABA_ANONYMOUS_BATCH } from "@/hooks/anonymousStartBatch";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RANKING_ENABLED, RANKING_LIMIT, canSubmitRankingResult, createClientRunId, normalizeRankingName, rankingSlugForMode } from "@/hooks/useGameRanking";
 
@@ -40,6 +40,12 @@ describe("verified ranking contract", () => {
 });
 
 describe("staged anonymous start recovery", () => {
+  it("keeps the successful send cooldown scoped to the stored mode cursor", () => {
+    const normalAcceptedAt = 100_000;
+    expect(isAcceptedStartCoolingDown(normalAcceptedAt, normalAcceptedAt + 59_999)).toBe(true);
+    expect(isAcceptedStartCoolingDown(normalAcceptedAt, normalAcceptedAt + 60_000)).toBe(false);
+    expect(isAcceptedStartCoolingDown(undefined, normalAcceptedAt + 1)).toBe(false);
+  });
   it("preserves a failed Normal receipt without blocking an independent Endless start", async () => {
     const prefix="sabasaba-anonymous-start-v1:";
     const normal="12345678-1234-4123-8123-123456789abc";
