@@ -86,12 +86,12 @@ function modeStore(win:Window,mode:StartMode,makeId:()=>string) {
  };
 }
 
-export function createAnonymousStartBatch(win:Window,rpc:(p:AnonymousBatchPayload)=>Promise<unknown>,now=Date.now){
+export function createAnonymousStartBatch(win:Window,rpc:(p:AnonymousBatchPayload)=>Promise<unknown>,now=Date.now,createStore=modeStore){
  const isCanonical=()=>win.location.origin==="https://chameleonjp-lab.github.io"&&
    ["/sabasaba/","/sabasaba/index.html"].includes(win.location.pathname);
  const secure=()=>globalThis.crypto?.randomUUID?.()??"";
  const warn=(code:string)=>win.dispatchEvent(new CustomEvent("sabasaba-start-warning",{detail:{code}}));
- const stores=new Map(modes.map(m=>[m,modeStore(win,m,secure)]));
+ const stores=new Map(modes.map(m=>[m,createStore(win,m,secure)]));
  const memory=new Map<string,Ingress>();
  let busy:Promise<void>|undefined;
  let hasDatabase=false;
@@ -112,7 +112,13 @@ export function createAnonymousStartBatch(win:Window,rpc:(p:AnonymousBatchPayloa
   busy=(async()=>{
    recover();
    for(const [key,item] of Array.from(memory.entries())){
-    await stores.get(item.mode)?.append(item);
+    try{
+     await stores.get(item.mode)!.append(item);
+    }catch{
+     // Keep this receipt and allow independent records/modes to proceed.
+     warn("start_batch_ingress_deferred");
+     continue;
+    }
     hasDatabase=true;
     try{
      // Mark retained IndexedDB ownership before deleting its ingress copy.
@@ -124,7 +130,7 @@ export function createAnonymousStartBatch(win:Window,rpc:(p:AnonymousBatchPayloa
    let recovered=false;
    try{recovered=win.localStorage.getItem(marker)==="1";}catch{}
    if(win.navigator.onLine===false||(!recovered&&!memory.size&&!hasDatabase))return;
-   await Promise.all(modes.map(async mode=>{
+   const drained=await Promise.allSettled(modes.map(async mode=>{
     const store=stores.get(mode)!;
     const claim=await store.claim(now(),urgent);
     if(!claim)return;
@@ -137,6 +143,7 @@ export function createAnonymousStartBatch(win:Window,rpc:(p:AnonymousBatchPayloa
     await store.settle(claim,reply,now());
     if(reply.status==="invalid")warn("start_batch_retained_after_rejection");
    }));
+   if(drained.some(result=>result.status==="rejected"))warn("start_batch_deferred");
   })().catch(()=>{warn("start_batch_deferred");}).finally(()=>{busy=undefined;});
   return busy;
  }
