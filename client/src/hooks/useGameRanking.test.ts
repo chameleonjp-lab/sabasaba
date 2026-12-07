@@ -1,3 +1,4 @@
+import { createAnonymousStartBatch, SABASABA_ANONYMOUS_BATCH } from "@/hooks/anonymousStartBatch";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RANKING_ENABLED, RANKING_LIMIT, canSubmitRankingResult, createClientRunId, normalizeRankingName, rankingSlugForMode } from "@/hooks/useGameRanking";
 
@@ -36,4 +37,80 @@ describe("verified ranking contract", () => {
     expect(canSubmitRankingResult("normal", "clear", true, true)).toBe(false);
     expect(canSubmitRankingResult("normal", "clear", false, false)).toBe(false);
   });
+});
+
+describe("staged anonymous start recovery", () => {
+  it("preserves a failed Normal receipt without blocking an independent Endless start", async () => {
+    const prefix="sabasaba-anonymous-start-v1:";
+    const normal="12345678-1234-4123-8123-123456789abc";
+    const endless="12345678-1234-4123-8123-123456789abd";
+    const startedAt=Date.parse("2026-12-06T14:59:59Z");
+    const normalRow=JSON.stringify({id:normal,mode:"normal",startedAt});
+    const rows=new Map([[prefix+normal,normalRow],[prefix+endless,JSON.stringify({id:endless,mode:"endless",startedAt})]]);
+    const win={
+      location:{origin:"https://chameleonjp-lab.github.io",pathname:"/sabasaba/"},
+      localStorage:{
+        get length(){return rows.size;},
+        key:(i:number)=>[...rows.keys()][i]??null,
+        getItem:(key:string)=>rows.get(key)??null,
+        setItem:(key:string,value:string)=>rows.set(key,value),
+        removeItem:(key:string)=>rows.delete(key),
+      },
+      navigator:{onLine:true},dispatchEvent:()=>true,
+    } as unknown as Window;
+    const appended:string[]=[], claimed:string[]=[];
+    const claim=vi.fn(async ()=>null);
+    const rpc=vi.fn(async () => ({}));
+    const client=createAnonymousStartBatch(win,rpc,()=>startedAt+65_000,(_win,mode)=>({
+      append:async (item)=>{
+        if(mode==="normal")throw new Error("isolated quota error");
+        appended.push(item.id);
+      },
+      claim:async ()=>{
+        claimed.push(mode);
+        if(mode==="normal")throw new Error("isolated store temporarily unavailable");
+        return claim();
+      },
+      settle:async()=>{},
+    }));
+    expect(SABASABA_ANONYMOUS_BATCH).toBe(false);
+    await client.flush();
+    expect(rows.get(prefix+normal)).toBe(normalRow);
+    expect(rows.has(prefix+endless)).toBe(false);
+    expect(appended).toEqual([endless]);
+    expect(claimed).toEqual(["normal","endless"]);
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+});
+
+it("keeps a single drain active until the independent mode finishes", async () => {
+  const rows = new Map([["sabasaba-anonymous-start-v1:used","1"]]);
+  const win={
+    location:{origin:"https://chameleonjp-lab.github.io",pathname:"/sabasaba/"},
+    localStorage:{get length(){return rows.size;},key:(i:number)=>[...rows.keys()][i]??null,
+      getItem:(k:string)=>rows.get(k)??null,setItem:(k:string,v:string)=>rows.set(k,v),removeItem:(k:string)=>rows.delete(k)},
+    navigator:{onLine:true},dispatchEvent:()=>true,
+  } as unknown as Window;
+  let finish=()=>{}, started=()=>{};
+  const held=new Promise<void>(resolve=>{finish=resolve;});
+  const ready=new Promise<void>(resolve=>{started=resolve;});
+  const rpc=vi.fn(async ()=>({}));
+  const client=createAnonymousStartBatch(win,rpc,Date.now,(_win,mode)=>({
+    append:async()=>{},
+    settle:async()=>{},
+    claim:async()=>{
+      if(mode==="endless")throw new Error("isolated endless failure");
+      started();
+      await held;
+      return null;
+    },
+  }));
+  const a=client.flush();
+  await ready;
+  await new Promise(resolve=>setTimeout(resolve,0));
+  expect(client.flush(true)).toBe(a);
+  finish();
+  await a;
+  expect(rpc).not.toHaveBeenCalled();
 });
