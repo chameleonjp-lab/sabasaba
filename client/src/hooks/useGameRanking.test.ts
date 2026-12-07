@@ -83,3 +83,34 @@ describe("staged anonymous start recovery", () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 });
+
+it("keeps a single drain active until the independent mode finishes", async () => {
+  const rows = new Map([["sabasaba-anonymous-start-v1:used","1"]]);
+  const win={
+    location:{origin:"https://chameleonjp-lab.github.io",pathname:"/sabasaba/"},
+    localStorage:{get length(){return rows.size;},key:(i:number)=>[...rows.keys()][i]??null,
+      getItem:(k:string)=>rows.get(k)??null,setItem:(k:string,v:string)=>rows.set(k,v),removeItem:(k:string)=>rows.delete(k)},
+    navigator:{onLine:true},dispatchEvent:()=>true,
+  } as unknown as Window;
+  let finish=()=>{}, started=()=>{};
+  const held=new Promise<void>(resolve=>{finish=resolve;});
+  const ready=new Promise<void>(resolve=>{started=resolve;});
+  const rpc=vi.fn(async ()=>({}));
+  const client=createAnonymousStartBatch(win,rpc,Date.now,(_win,mode)=>({
+    append:async()=>{},
+    settle:async()=>{},
+    claim:async()=>{
+      if(mode==="endless")throw new Error("isolated endless failure");
+      started();
+      await held;
+      return null;
+    },
+  }));
+  const a=client.flush();
+  await ready;
+  await new Promise(resolve=>setTimeout(resolve,0));
+  expect(client.flush(true)).toBe(a);
+  finish();
+  await a;
+  expect(rpc).not.toHaveBeenCalled();
+});
