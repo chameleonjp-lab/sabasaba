@@ -3,7 +3,7 @@ export type StartMode="normal"|"endless";
 export type AnonymousBatchPayload={p_producer_id:string;p_game_slug:string;p_from:number;p_ids:string[];p_days:string[]};
 type Ingress={id:string;mode:StartMode;startedAt:number};
 type Row=Ingress&{seq:number;day:string};
-type Cursor={producer:string;last:number;ack:number;due:number;failures:number;owner?:string;lease:number;terminal?:boolean};
+type Cursor={producer:string;last:number;ack:number;due:number;failures:number;owner?:string;lease:number;lastAcceptedAt?:number;terminal?:boolean};
 type Claim={owner:string;producer:string;first:number;rows:Row[]};
 type Reply={status?:string;reason?:string;accepted_through?:number;retry_after_seconds?:number};
 const prefix="sabasaba-anonymous-start-v1:";
@@ -12,6 +12,10 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}
 const modes:StartMode[]=["normal","endless"];
 const req=<T>(r:IDBRequest<T>)=>new Promise<T>((ok,fail)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error);});
 const JST=(t:number)=>new Date(t+32400000).toISOString().slice(0,10);
+
+export function isAcceptedStartCoolingDown(lastAcceptedAt:number|undefined,now:number) {
+ return lastAcceptedAt!==undefined&&now<lastAcceptedAt+60000;
+}
 
 function modeStore(win:Window,mode:StartMode,makeId:()=>string) {
  let opening:Promise<IDBDatabase>|undefined;
@@ -55,6 +59,8 @@ function modeStore(win:Window,mode:StartMode,makeId:()=>string) {
    return tx(async(state,starts)=>{
     const c=await req(state.get("c")) as Cursor|undefined;
     if(!c||c.terminal||c.ack>=c.last||c.lease>now || (c.due>now&&(!urgent||c.failures>0)))return null;
+    // Once the receiver advances a cursor, even a different closing tab waits.
+    if(isAcceptedStartCoolingDown(c.lastAcceptedAt,now))return null;
     const rows=await req(starts.getAll(IDBKeyRange.lowerBound(c.ack+1),30)) as Row[];
     if(!rows.length||rows.some((row,i)=>row.seq!==c.ack+1+i))throw new Error("start stream prefix missing");
     c.owner=makeId();c.lease=now+20000;
@@ -70,7 +76,9 @@ function modeStore(win:Window,mode:StartMode,makeId:()=>string) {
     const last=claim.rows[claim.rows.length-1].seq;
     const ack=reply.accepted_through;
     if(reply.status==="accepted"&&typeof ack==="number"&&Number.isSafeInteger(ack)&&ack>=c.ack&&ack<=c.last){
-     c.ack=Math.min(last,ack);
+     const nextAck=Math.min(last,ack);
+     if(nextAck>c.ack)c.lastAcceptedAt=now;
+     c.ack=nextAck;
      c.failures=c.ack<last?c.failures+1:0;
      c.due=c.ack===c.last?0:now+60000;
     }else if(reply.status==="invalid"){c.terminal=true;}
