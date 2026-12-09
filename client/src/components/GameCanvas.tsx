@@ -441,21 +441,6 @@ export default function GameCanvas() {
       if(anonymousBatchRef.current===transport)anonymousBatchRef.current=null;
     };
   },[previewAutostart,ranking]);
-  const countedRunRef = useRef<number | null>(null);
-  useEffect(() => {
-    const runId = rankingRunIdRef.current;
-    if (previewAutostart || !runStarted || !sceneReady || countdownRemaining > 0 ||
-        snapshot.phase !== "playing" || countedRunRef.current === runId) return;
-    const explicitAnonymous = SABASABA_ANONYMOUS_BATCH && !rankingNameRef.current;
-    if(explicitAnonymous&&snapshot.mode!==activeMode)return;
-    countedRunRef.current = runId;
-    // An outbox-owned start never also sends through the common old path.
-    // Named starts deliberately remain on the existing verified proof route.
-    if(explicitAnonymous && anonymousBatchRef.current?.record(activeMode,Date.now()))return;
-    const slug = activeMode === "normal" ? "sabasaba_normal" : "sabasaba_endless";
-    const playCounterUrl = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
-    void import(/* @vite-ignore */ playCounterUrl).then(module => module.recordPlayStart(slug)).catch(() => {});
-  }, [previewAutostart, runStarted, sceneReady, countdownRemaining, snapshot.phase, snapshot.mode, activeMode]);
 
   const updatePlayerSettings = useCallback((next: PlayerSettings) => {
     const safe = {
@@ -562,9 +547,9 @@ export default function GameCanvas() {
     setRankingLoadError("");
   }, []);
 
-  const beginRankingRun = useCallback((mode: GameMode, displayName: string) => {
-    rankingNameRef.current = normalizeRankingName(displayName);
-    if (previewAutostart || !ranking.enabled || !rankingNameRef.current) return;
+  const beginRankingRun = useCallback((mode: GameMode) => {
+    const displayName = rankingNameRef.current;
+    if (previewAutostart || !ranking.enabled || !displayName) return;
     const runId = rankingRunIdRef.current;
     const clientRunId = createClientRunId();
     setRankingMessage(t("ランキング用のプレイ記録を開始しています…"));
@@ -581,6 +566,22 @@ export default function GameCanvas() {
       });
     rankingStartPromiseRef.current = request;
   }, [previewAutostart, ranking]);
+
+  const countedRunRef = useRef<number | null>(null);
+  useEffect(() => {
+    const runId = rankingRunIdRef.current;
+    if (previewAutostart || !runStarted || !sceneReady || countdownRemaining > 0 ||
+        snapshot.phase !== "playing" || snapshot.mode !== activeMode || countedRunRef.current === runId) return;
+    const explicitAnonymous = SABASABA_ANONYMOUS_BATCH && !rankingNameRef.current;
+    countedRunRef.current = runId;
+    beginRankingRun(activeMode);
+    // An outbox-owned start never also sends through the common old path.
+    // Named starts deliberately remain on the existing verified proof route.
+    if(explicitAnonymous && anonymousBatchRef.current?.record(activeMode,Date.now()))return;
+    const slug = activeMode === "normal" ? "sabasaba_normal" : "sabasaba_endless";
+    const playCounterUrl = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
+    void import(/* @vite-ignore */ playCounterUrl).then(module => module.recordPlayStart(slug)).catch(() => {});
+  }, [previewAutostart, runStarted, sceneReady, countdownRemaining, snapshot.phase, snapshot.mode, activeMode, beginRankingRun]);
 
   const advanceTutorial = useCallback((fromUserGesture = false) => {
     if (fromUserGesture) void audio.unlockAndPlay("choice");
@@ -603,7 +604,7 @@ export default function GameCanvas() {
     setSnapshot(INITIAL_SNAPSHOT);
     setSceneError(null);
     resetRankingState();
-    beginRankingRun(selectedMode, safeName);
+    rankingNameRef.current = normalizeRankingName(safeName);
     setWeaponDetailId(null);
     setWeaponLibraryOpen(false);
     setSceneReady(false);
@@ -655,7 +656,7 @@ export default function GameCanvas() {
     if (runLaunchRequestedRef.current) return;
     runLaunchRequestedRef.current = true;
     resetRankingState();
-    beginRankingRun(activeMode, playerName);
+    rankingNameRef.current = normalizeRankingName(playerName);
     lastSoundEventIdRef.current = 0;
     setSnapshot(INITIAL_SNAPSHOT);
     setSceneError(null);
@@ -668,7 +669,7 @@ export default function GameCanvas() {
     setPauseOpen(false);
     handleRef.current?.restart();
     beginRunCountdown();
-  }, [activeMode, audio, beginRankingRun, beginRunCountdown, playerName, resetJoystick, resetRankingState]);
+  }, [activeMode, audio, beginRunCountdown, playerName, resetJoystick, resetRankingState]);
 
   const retireRun = useCallback(() => {
     resetJoystick();
