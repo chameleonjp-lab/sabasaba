@@ -110,6 +110,23 @@ function modeStore(win:Window,mode:StartMode,makeId:()=>string) {
  };
 }
 
+// Without database enumeration (or if the call fails), check only our two exact
+// names. Abort the implicit creation transaction for a name that never existed.
+function hasStoredStartDatabase(factory:IDBFactory,name:string):Promise<boolean>{
+ return new Promise(resolve=>{
+  let request:IDBOpenDBRequest;
+  try { request=factory.open(name); } catch { resolve(false);return; }
+  request.onupgradeneeded=()=>{request.transaction?.abort();};
+  request.onblocked=()=>resolve(false);
+  request.onerror=()=>resolve(false);
+  request.onsuccess=()=>{
+   const db=request.result;
+   const known=db.objectStoreNames.contains("state")&&db.objectStoreNames.contains("starts");
+   db.close();resolve(known);
+  };
+ });
+}
+
 export function createAnonymousStartBatch(win:Window,rpc:(p:AnonymousBatchPayload)=>Promise<unknown>,now=Date.now,createStore=modeStore){
  const isCanonical=()=>win.location.origin==="https://chameleonjp-lab.github.io"&&
    ["/sabasaba/","/sabasaba/index.html"].includes(win.location.pathname);
@@ -204,10 +221,17 @@ export function createAnonymousStartBatch(win:Window,rpc:(p:AnonymousBatchPayloa
    open();
   };
   if(SABASABA_ANONYMOUS_BATCH||hasPrior())attach();
-  else if(typeof win.indexedDB?.databases==="function")
-   void win.indexedDB.databases().then(entries=>{
-    if(entries.some(e=>modes.some(m=>e.name===prefix+m))){hasDatabase=true;attach();}
-   }).catch(()=>{});
+  else if(win.indexedDB)
+   void (async()=>{
+    const factory=win.indexedDB;
+    if(typeof factory.databases==="function"){
+     try {
+      const entries=await factory.databases();
+      return entries.some(e=>modes.some(m=>e.name===prefix+m));
+     }catch{}
+    }
+    return (await Promise.all(modes.map(m=>hasStoredStartDatabase(factory,prefix+m)))).some(Boolean);
+   })().then(found=>{if(found){hasDatabase=true;attach();}}).catch(()=>{});
   return ()=>{
    stopped=true;if(timer===undefined)return;
    win.clearInterval(timer);win.removeEventListener("online",open);win.removeEventListener("pageshow",open);
