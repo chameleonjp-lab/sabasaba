@@ -125,5 +125,7 @@ it("honors a mode's partial wait without carrying over old failures", () => {
   expect(acceptedStartTiming(true,true,5,90)).toEqual({failures:0,delay:90000,hold:true});
   expect(acceptedStartTiming(false,true,0,60)).toEqual({failures:1,delay:60000,hold:true});
   expect(acceptedStartTiming(false,true,1,60)).toEqual({failures:2,delay:120000,hold:true});
+  expect(acceptedStartTiming(true,true,4,Number.NaN)).toEqual({failures:0,delay:60000,hold:true});
+  expect(acceptedStartTiming(false,true,8,60)).toEqual({failures:9,delay:900000,hold:true});
   expect(acceptedStartTiming(true,false,2)).toEqual({failures:0,delay:60000,hold:false});
 });
