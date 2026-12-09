@@ -3,7 +3,7 @@ export type StartMode="normal"|"endless";
 export type AnonymousBatchPayload={p_producer_id:string;p_game_slug:string;p_from:number;p_ids:string[];p_days:string[]};
 type Ingress={id:string;mode:StartMode;startedAt:number};
 type Row=Ingress&{seq:number;day:string};
-type Cursor={producer:string;last:number;ack:number;due:number;failures:number;owner?:string;lease:number;lastAcceptedAt?:number;terminal?:boolean};
+type Cursor={producer:string;last:number;ack:number;due:number;failures:number;owner?:string;lease:number;lastAcceptedAt?:number;partialHold?:boolean;terminal?:boolean};
 type Claim={owner:string;producer:string;first:number;rows:Row[]};
 type Reply={status?:string;reason?:string;accepted_through?:number;retry_after_seconds?:number};
 const prefix="sabasaba-anonymous-start-v1:";
@@ -15,6 +15,18 @@ const JST=(t:number)=>new Date(t+32400000).toISOString().slice(0,10);
 
 export function isAcceptedStartCoolingDown(lastAcceptedAt:number|undefined,now:number) {
  return lastAcceptedAt!==undefined&&now<lastAcceptedAt+60000;
+}
+
+function requestedHoldMs(seconds:unknown) {
+ const n=Number(seconds);
+ return Number.isFinite(n)?Math.max(0,Math.min(3600,n))*1000:0;
+}
+
+export function acceptedStartTiming(progressed:boolean,partial:boolean,failures:number,seconds?:number){
+ if(!partial)return {failures:0,delay:60000,hold:false};
+ const next=progressed?0:failures+1;
+ const interval=Math.min(900000,60000*2**Math.max(0,Math.min(4,next-1)));
+ return {failures:next,delay:Math.max(interval,requestedHoldMs(seconds)),hold:true};
 }
 
 function modeStore(win:Window,mode:StartMode,makeId:()=>string) {
@@ -58,7 +70,7 @@ function modeStore(win:Window,mode:StartMode,makeId:()=>string) {
   claim(now:number,urgent:boolean):Promise<Claim|null>{
    return tx(async(state,starts)=>{
     const c=await req(state.get("c")) as Cursor|undefined;
-    if(!c||c.terminal||c.ack>=c.last||c.lease>now || (c.due>now&&(!urgent||c.failures>0)))return null;
+    if(!c||c.terminal||c.ack>=c.last||c.lease>now || (c.due>now&&(!urgent||c.failures>0||c.partialHold===true)))return null;
     // Once the receiver advances a cursor, even a different closing tab waits.
     if(isAcceptedStartCoolingDown(c.lastAcceptedAt,now))return null;
     const rows=await req(starts.getAll(IDBKeyRange.lowerBound(c.ack+1),30)) as Row[];
@@ -77,16 +89,18 @@ function modeStore(win:Window,mode:StartMode,makeId:()=>string) {
     const ack=reply.accepted_through;
     if(reply.status==="accepted"&&typeof ack==="number"&&Number.isSafeInteger(ack)&&ack>=c.ack&&ack<=c.last){
      const nextAck=Math.min(last,ack);
-     if(nextAck>c.ack)c.lastAcceptedAt=now;
+     const progressed=nextAck>c.ack;
+     const timing=acceptedStartTiming(progressed,nextAck<last,c.failures,reply.retry_after_seconds);
+     if(progressed)c.lastAcceptedAt=now;
      c.ack=nextAck;
-     c.failures=c.ack<last?c.failures+1:0;
-     c.due=c.ack===c.last?0:now+60000;
+     c.failures=timing.failures;c.partialHold=timing.hold;
+     c.due=c.ack===c.last?0:now+timing.delay;
     }else if(reply.status==="invalid"){c.terminal=true;}
     else{
      c.failures+=1;
-     const hold=Number(reply.retry_after_seconds);
+     c.partialHold=false;
      c.due=now+Math.max(Math.min(900000,15000*2**Math.min(c.failures,6)),
-       Number.isFinite(hold)?Math.max(0,Math.min(3600,hold))*1000:0);
+       requestedHoldMs(reply.retry_after_seconds));
     }
     await req(state.put(c,"c"));
    });

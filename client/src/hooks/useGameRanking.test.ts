@@ -1,4 +1,4 @@
-import { createAnonymousStartBatch, isAcceptedStartCoolingDown, SABASABA_ANONYMOUS_BATCH } from "@/hooks/anonymousStartBatch";
+import { acceptedStartTiming, createAnonymousStartBatch, isAcceptedStartCoolingDown, SABASABA_ANONYMOUS_BATCH } from "@/hooks/anonymousStartBatch";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RANKING_ENABLED, RANKING_LIMIT, canSubmitRankingResult, createClientRunId, normalizeRankingName, rankingSlugForMode } from "@/hooks/useGameRanking";
 
@@ -119,4 +119,11 @@ it("keeps a single drain active until the independent mode finishes", async () =
   finish();
   await a;
   expect(rpc).not.toHaveBeenCalled();
+});
+
+it("honors a mode's partial wait without carrying over old failures", () => {
+  expect(acceptedStartTiming(true,true,5,90)).toEqual({failures:0,delay:90000,hold:true});
+  expect(acceptedStartTiming(false,true,0,60)).toEqual({failures:1,delay:60000,hold:true});
+  expect(acceptedStartTiming(false,true,1,60)).toEqual({failures:2,delay:120000,hold:true});
+  expect(acceptedStartTiming(true,false,2)).toEqual({failures:0,delay:60000,hold:false});
 });
