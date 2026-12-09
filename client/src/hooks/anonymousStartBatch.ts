@@ -90,14 +90,16 @@ function modeStore(win:Window,mode:StartMode,makeId:()=>string) {
     if(reply.status==="accepted"&&typeof ack==="number"&&Number.isSafeInteger(ack)&&ack>=c.ack&&ack<=c.last){
      const nextAck=Math.min(last,ack);
      const progressed=nextAck>c.ack;
-     const timing=acceptedStartTiming(progressed,nextAck<last,c.failures,reply.retry_after_seconds);
+     const timing=acceptedStartTiming(progressed,nextAck<last,c.partialHold===true?0:c.failures,reply.retry_after_seconds);
      if(progressed)c.lastAcceptedAt=now;
      c.ack=nextAck;
-     c.failures=timing.failures;c.partialHold=timing.hold;
+     // Older tabs check failures rather than partialHold to honor the receiver's delay.
+     c.partialHold=progressed&&timing.hold;
+     c.failures=c.partialHold?1:timing.failures;
      c.due=c.ack===c.last?0:now+timing.delay;
     }else if(reply.status==="invalid"){c.terminal=true;}
     else{
-     c.failures+=1;
+     c.failures=(c.partialHold===true?0:c.failures)+1;
      c.partialHold=false;
      c.due=now+Math.max(Math.min(900000,15000*2**Math.min(c.failures,6)),
        requestedHoldMs(reply.retry_after_seconds));
