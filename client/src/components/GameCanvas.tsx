@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 22719)
-Total output lines: 1332
-
 import { createSabasabaLegacyStartCapture } from "@/hooks/start-capture.mjs";
 import {RankingSubmissionError} from "@/hooks/useGameRanking";
 import {ResultCause} from "./ResultCause";
@@ -904,7 +901,249 @@ export default function GameCanvas() {
 
   useEffect(() => {
     if (!runStarted) return;
-    if (snapshot.phase === "p…2719 tokens truncated…ldownMax) * 100);
+    if (snapshot.phase === "paused") {
+      setIsPaused(true);
+      if (!settingsOpen && !tutorialOpen && !pausedBySettingsRef.current) {
+        pauseOpenRef.current = true;
+        setPauseOpen(true);
+      }
+      return;
+    }
+    if (snapshot.phase === "playing") {
+      setIsPaused(false);
+      setPauseOpen(false);
+    }
+  }, [runStarted, settingsOpen, snapshot.phase, tutorialOpen]);
+
+  useEffect(() => {
+    if (snapshot.phase !== "playing") resetJoystick();
+  }, [resetJoystick, snapshot.phase]);
+
+  useEffect(() => {
+    if (!runStarted || !sceneReady) return;
+    if (settingsOpen) setPausedCommand(true);
+  }, [runStarted, sceneReady, setPausedCommand, settingsOpen]);
+
+  useEffect(() => {
+    if (!runStarted) return;
+    const dialogIsOpen = settingsOpen || pauseOpen || tutorialOpen || snapshot.phase === "upgrade" || snapshot.phase === "bossReward" || snapshot.phase === "gameover";
+    if (!dialogIsOpen) return;
+    const root = document.querySelector<HTMLElement>("[data-dialog-root]");
+    const focusables = Array.from(root?.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])") ?? []);
+    (focusables[0] ?? root)?.focus();
+    const trapFocus = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    root?.addEventListener("keydown", trapFocus);
+    return () => root?.removeEventListener("keydown", trapFocus);
+  }, [pauseOpen, runStarted, settingsOpen, snapshot.phase, tutorialOpen]);
+
+
+  useEffect(() => {
+    if (snapshot.phase !== "gameover") return;
+    runLaunchRequestedRef.current = false;
+    const resetResultScroll = () => {
+      const resultConsole = resultConsoleRef.current;
+      const resultLayer = resultConsole?.closest<HTMLElement>(".modal-layer");
+      if (resultConsole) resultConsole.scrollTop = 0;
+      if (resultLayer) resultLayer.scrollTop = 0;
+    };
+    resetResultScroll();
+    window.requestAnimationFrame(resetResultScroll);
+    resetJoystick();
+    setIsPaused(false);
+    pauseOpenRef.current = false;
+    lifecyclePauseRequestedRef.current = false;
+    setPauseOpen(false);
+    pausedBySettingsRef.current = false;
+    settingsOpenRef.current = false;
+    setSettingsOpen(false);
+    setTutorialOpen(false);
+    const score = Number(snapshotView.score ?? 0);
+    const mode = snapshotView.mode ?? activeMode;
+    setBestScores((current) => {
+      const previousBest = current[mode];
+      if (previousBest !== null && score <= previousBest) return current;
+      const next = { ...current, [mode]: score };
+      saveBestScores(next);
+      return next;
+    });
+  }, [activeMode, resetJoystick, snapshot.phase, snapshotView.mode, snapshotView.score]);
+
+  useEffect(() => {
+    const next = snapshotView;
+    if (runStarted) {
+      const playback = selectSoundEventsForPlayback(next.soundEvents ?? [], lastSoundEventIdRef.current);
+      for (const event of playback.events) {
+        audio.play(event.cue);
+        if (event.cue === "kill" || event.cue.startsWith("kill-")) setAnnouncement(t(`撃破数 ${next.kills}。`));
+        if (event.cue === "level-up") setAnnouncement(t(`レベル${next.level}。強化を選んでください。`));
+        if (event.cue === "perfect") {
+          setAnnouncement(t("完全回避。短時間、攻撃力が上がります。"));
+          setPerfectDodgeCue(next.perfectDodges);
+          if (perfectDodgeTimerRef.current !== null) window.clearTimeout(perfectDodgeTimerRef.current);
+          perfectDodgeTimerRef.current = window.setTimeout(() => setPerfectDodgeCue(0), 900);
+        }
+        if (event.cue === "low-health") setAnnouncement(t("耐久値が低下しています。"));
+        if (event.cue === "boss" && next.activeBossLabel) setAnnouncement(t(`ボス出現：${next.activeBossLabel}`));
+        if (event.cue === "clear" || event.cue === "gameover") {
+          setAnnouncement(outcomeLabel(next.outcome));
+          void submitRankingScore(next);
+        }
+      }
+      lastSoundEventIdRef.current = playback.nextEventId;
+    }
+  }, [audio, runStarted, snapshotView, submitRankingScore]);
+
+  useEffect(() => {
+    if (!runStarted || snapshot.phase !== "gameover") return;
+    const mode = snapshot.mode ?? activeMode;
+    if (!canSubmitRankingResult(mode, snapshot.outcome, previewAutostart, ranking.enabled)) return;
+    // The sound-event path submits normally. This result-state path covers
+    // terminal events that were already consumed or not emitted after a
+    // lifecycle/background transition.
+    void submitRankingScore(snapshot);
+  }, [activeMode, previewAutostart, ranking.enabled, runStarted, snapshot, submitRankingScore]);
+
+  useEffect(() => () => {
+    if (perfectDodgeTimerRef.current !== null) window.clearTimeout(perfectDodgeTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!runStarted) return;
+    const canvas = canvasRef.current;
+    if (!canvas || startedRef.current) return;
+    startedRef.current = true;
+    setSceneReady(false);
+    let engine: Engine;
+    try {
+      engine = new Engine(canvas, true, { preserveDrawingBuffer: false, stencil: true, adaptToDeviceRatio: true });
+      // Keep high-DPI iPhones inside a predictable fill-rate budget.
+      engine.setHardwareScalingLevel(Math.max(1, (window.devicePixelRatio || 1) / 1.75));
+    } catch (error: unknown) {
+      setSceneError(error instanceof Error ? error.message : t("この端末で3D画面を開始できませんでした。"));
+      startedRef.current = false;
+      return;
+    }
+    let cancelled = false;
+    const onContextLost = (event: Event) => {
+      event.preventDefault();
+      lifecyclePauseRequestedRef.current = true;
+      setPausedCommand(true);
+      setSceneError(t("グラフィック機能が一時停止しました。復旧後に再開してください。"));
+    };
+    const onContextRestored = () => {
+      setSceneError(null);
+      setAnnouncement(t("グラフィック機能が復旧しました。"));
+    };
+    canvas.addEventListener("webglcontextlost", onContextLost, { passive: false });
+    canvas.addEventListener("webglcontextrestored", onContextRestored);
+    const sceneOptions = {
+      mode: activeMode,
+      demoMode,
+      forceUpgrade,
+      forceModulePreview,
+      bossPreview,
+      strikerPreview,
+      idlePreview,
+      explosionPreview,
+      bossExplosionPreview,
+      bossExplosionFarPreview,
+      auditModule,
+      debugMode,
+      rerollPreview,
+      levelPreview,
+      balancePreviewLevel,
+      variantPreviewLevel,
+      milestoneBossPreviewLevel,
+      milestoneRewardPreviewLevel,
+      obstaclePreview,
+      resultPreview,
+      onSnapshot: setSnapshot,
+    };
+
+    let launchFrame = 0;
+    const initializeScene = () => {
+      if (cancelled) return;
+      void createGameScene(engine, canvas, sceneOptions).then((handle) => {
+        if (cancelled) {
+          handle.dispose();
+          return;
+        }
+        handleRef.current = handle;
+        handle.setCameraZoomMultiplier(playerSettingsRef.current.cameraZoom);
+        const shouldPause = settingsOpenRef.current || pauseOpenRef.current || tutorialOpenRef.current || lifecyclePauseRequestedRef.current || pendingPauseRef.current === true;
+        handle.setPreparing(countdownActiveRef.current);
+        handle.setPaused(shouldPause);
+        pendingPauseRef.current = null;
+        engine.resize();
+        handle.scene.render();
+        setSceneReady(true);
+        engine.runRenderLoop(() => handle.scene.render());
+      }).catch((error: unknown) => {
+        if (cancelled) return;
+        setSceneError(error instanceof Error ? error.message : t("戦場を開始できませんでした。"));
+        setSceneReady(false);
+        startedRef.current = false;
+        engine.dispose();
+      });
+    };
+    // Paint the countdown layer before the first-use WebGL and mesh work begins.
+    launchFrame = window.requestAnimationFrame(() => {
+      launchFrame = window.requestAnimationFrame(initializeScene);
+    });
+
+    let resizeFrame = 0;
+    const onResize = () => {
+      if (resizeFrame) return;
+      resizeFrame = window.requestAnimationFrame(() => {
+        resizeFrame = 0;
+        engine.resize();
+        const width = mainRef.current?.clientWidth ?? window.innerWidth;
+        const height = mainRef.current?.clientHeight ?? window.innerHeight;
+        const nextMode = getViewportMode(width, height);
+        setViewportMode((currentMode) => currentMode === nextMode ? currentMode : nextMode);
+      });
+    };
+    const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onResize);
+    if (mainRef.current) resizeObserver?.observe(mainRef.current);
+    window.visualViewport?.addEventListener("resize", onResize);
+    window.visualViewport?.addEventListener("scroll", onResize);
+    window.addEventListener("resize", onResize);
+    onResize();
+    return () => {
+      cancelled = true;
+      if (launchFrame) window.cancelAnimationFrame(launchFrame);
+      if (resizeFrame) window.cancelAnimationFrame(resizeFrame);
+      resizeObserver?.disconnect();
+      window.visualViewport?.removeEventListener("resize", onResize);
+      window.visualViewport?.removeEventListener("scroll", onResize);
+      window.removeEventListener("resize", onResize);
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
+      resetJoystick();
+      handleRef.current?.dispose();
+      handleRef.current = null;
+      engine.dispose();
+      setSceneReady(false);
+      startedRef.current = false;
+    };
+  }, [activeMode, auditModule, balancePreviewLevel, bossExplosionFarPreview, bossExplosionPreview, bossPreview, debugMode, demoMode, explosionPreview, forceModulePreview, forceUpgrade, idlePreview, levelPreview, milestoneBossPreviewLevel, milestoneRewardPreviewLevel, resetJoystick, resultPreview, rerollPreview, runStarted, setPausedCommand, strikerPreview, variantPreviewLevel]);
+
+  useEffect(() => {
+    if (!touchPreview || !runStarted) return;
+    setFloatingStick({ x: window.innerWidth * 0.68, y: window.innerHeight * 0.62 });
+  }, [runStarted, touchPreview]);
+
+  const healthPercent = clampPercent((snapshot.health / Math.max(1, snapshot.maxHealth)) * 100);
+  const xpPercent = clampPercent((snapshot.xp / Math.max(1, snapshot.xpNeeded)) * 100);
+  const dodgeCooldown = Math.max(0, Number(snapshotView.dodgeCooldown ?? 0));
+  const dodgeCooldownMax = Math.max(0.01, Number(snapshotView.dodgeCooldownMax ?? 1));
+  const dodgePercent = clampPercent((1 - dodgeCooldown / dodgeCooldownMax) * 100);
   const idleSeconds = Math.max(0, Number(snapshotView.idleSeconds ?? 0));
   const idleNeedleWaitSeconds = Math.max(0.01, Number(snapshotView.idleNeedleWaitSeconds ?? IDLE_NEEDLE_WAIT_SECONDS));
   const idleWarningVisible = snapshot.phase === "playing" && idleSeconds > 0 && idleSeconds < idleNeedleWaitSeconds;
