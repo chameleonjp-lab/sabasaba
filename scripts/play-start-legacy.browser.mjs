@@ -13,7 +13,7 @@ const browser=await engine.launch(engine===chromium&&process.env.CHROMIUM_PATH?{
 try {
  const context=await browser.newContext({serviceWorkers:"block"});
  const seen=[];
- let up=false, blockedImports=0;
+ let up=false, accept=false, blockedImports=0;
  await context.route("**/*",async route=>{
    const url=new URL(route.request().url());
    if(url.origin!==origin)return route.abort();
@@ -31,7 +31,7 @@ try {
    if(url.pathname==="/sabasaba/"+filename&&sourceFiles.has(filename))return route.fulfill({contentType:"text/javascript",body:await readFile(new URL("../client/src/hooks/"+filename,import.meta.url))});
    return route.abort();
  });
- await context.exposeFunction("receive",x=>{seen.push(x);return true;});
+ await context.exposeFunction("receive",x=>{seen.push(x);return accept;});
  await context.addInitScript(now=>{
    Date.now=()=>now;
    const set=Storage.prototype.setItem;
@@ -81,12 +81,32 @@ try {
  up=true;
  const second=await context.newPage();await second.goto(same);await second.waitForFunction(()=>window.capture);
  for(let i=0;i<100&&seen.length===0;i++)await new Promise(r=>setTimeout(r,20));
- assert.equal(seen.length,1);
+ assert.ok(seen.length>=1);
  assert.deepEqual(seen[0],{slug,id:saved[0].id,startedAt:expected,legacyOwned:true});
  assert.match(seen[0].id,/^[0-9a-f-]{36}$/);
- await second.reload();await second.waitForFunction(()=>window.capture);
- await second.evaluate(()=>window.dispatchEvent(new Event("online")));
- await second.waitForTimeout(150);
- assert.equal(seen.length,1,"the acknowledged start must not be handed off again after reload");
+ // Treat the first handoff as uncertain. A fresh tab must hand over the exact
+ // same receipt, not mint a second start or discard the unacknowledged one.
+ await second.close();
+ const before=seen.length;
+ accept=true;
+ const third=await context.newPage();await third.goto(same);await third.waitForFunction(()=>window.capture);
+ for(let i=0;i<100&&seen.length<=before;i++)await new Promise(r=>setTimeout(r,20));
+ assert.ok(seen.length>before,"the unacknowledged start must be retried");
+ for(const received of seen)assert.deepEqual(received,seen[0],"any lifecycle retry must carry the same original identity");
+ await third.waitForFunction(async databaseName=>{
+   const db=await new Promise((resolve,reject)=>{
+    const open=indexedDB.open(databaseName);
+    open.onsuccess=()=>resolve(open.result);open.onerror=()=>reject(open.error);
+   });
+   try {return await new Promise((resolve,reject)=>{
+    const count=db.transaction("receipts").objectStore("receipts").count();
+    count.onsuccess=()=>resolve(count.result===0);count.onerror=()=>reject(count.error);
+   });}finally{db.close();}
+ },databaseName);
+ const afterAck=seen.length;
+ await third.reload();await third.waitForFunction(()=>window.capture);
+ await third.evaluate(()=>window.dispatchEvent(new Event("online")));
+ await third.waitForTimeout(150);
+ assert.equal(seen.length,afterAck,"the acknowledged start must not be handed off again after reload");
  console.log(engine.name()+": failed import + blocked local journal + close/reopen, original one legacy start recovered");
 } finally {await browser.close();}
