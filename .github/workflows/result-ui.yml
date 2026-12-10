@@ -29,6 +29,14 @@ jobs:
           python-version: '3.12'
       - run: pip install playwright==1.55.0
       - run: python -m playwright install --with-deps ${{ matrix.browser }}
+      - name: Recover legacy start receipts after the shared module is unavailable
+        env:
+          BROWSER_ENGINE: ${{ matrix.browser }}
+          PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/saba-start/node_modules/playwright
+        run: |
+          npm install --prefix "$RUNNER_TEMP/saba-start" --no-save --package-lock=false --ignore-scripts playwright@1.55.0
+          GAME_SLUG=sabasaba_normal node scripts/play-start-legacy.browser.mjs
+          GAME_SLUG=sabasaba_endless node scripts/play-start-legacy.browser.mjs
       - name: Verify result layouts, share fallback and replay
         run: |
           pnpm exec vite preview --host 127.0.0.1 --port 4173 > /tmp/preview.log 2>&1 &
