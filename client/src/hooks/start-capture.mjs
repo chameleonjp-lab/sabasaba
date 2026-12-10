@@ -37,6 +37,7 @@ export function createSabasabaLegacyStartCapture({ host = globalThis, slug } = {
       if (!client.recordStart()) host.dispatchEvent(new host.CustomEvent("lab-play-count-warning", { detail: { code: "sabasaba_start_save_failed" } }));
     },
     dispose() {
+      client.dispose();
       host.removeEventListener("online", incoming);
       host.removeEventListener("pageshow", incoming);
       host.document?.removeEventListener("visibilitychange", visible);
