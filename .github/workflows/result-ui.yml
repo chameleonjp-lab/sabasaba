@@ -37,6 +37,11 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/saba-start" --no-save --package-lock=false --ignore-scripts playwright@1.55.0
           GAME_SLUG=sabasaba_normal node scripts/play-start-legacy.browser.mjs
           GAME_SLUG=sabasaba_endless node scripts/play-start-legacy.browser.mjs
+      - name: Verify actual packaged normal and endless starts
+        env:
+          BROWSER_ENGINE: ${{ matrix.browser }}
+          PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/saba-start/node_modules/playwright
+        run: node scripts/play-start-actual-game.browser.mjs
       - name: Verify result layouts, share fallback and replay
         run: |
           pnpm exec vite preview --host 127.0.0.1 --port 4173 > /tmp/preview.log 2>&1 &
