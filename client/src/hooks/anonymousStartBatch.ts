@@ -211,17 +211,19 @@ export function createAnonymousStartBatch(win:Window,rpc:(p:AnonymousBatchPayloa
  function watch(){
   if(!isCanonical())return ()=>{};
   const open=()=>{void flush();}, close=()=>{void flush(true);};
-  const visibility=()=>{void flush(win.document.hidden);};
-  let stopped=false, timer:number|undefined;
+  let stopped=false, timer:number|undefined, probing=false, probeAgain=false;
   const attach=()=>{
    if(stopped||timer!==undefined)return;
    timer=win.setInterval(open,5000);
-   win.addEventListener("online",open);win.addEventListener("pageshow",open);win.addEventListener("pagehide",close);
-   win.document.addEventListener("visibilitychange",visibility);
-   open();
+    open();
   };
-  if(SABASABA_ANONYMOUS_BATCH||hasPrior())attach();
-  else if(win.indexedDB)
+  const discover=()=>{
+   if(stopped)return;
+   if(timer!==undefined){open();return;}
+   if(SABASABA_ANONYMOUS_BATCH||hasPrior()){attach();return;}
+   if(!win.indexedDB)return;
+   if(probing){probeAgain=true;return;}
+   probing=true;
    void (async()=>{
     const factory=win.indexedDB;
     if(typeof factory.databases==="function"){
@@ -231,11 +233,23 @@ export function createAnonymousStartBatch(win:Window,rpc:(p:AnonymousBatchPayloa
      }catch{}
     }
     return (await Promise.all(modes.map(m=>hasStoredStartDatabase(factory,prefix+m)))).some(Boolean);
-   })().then(found=>{if(found){hasDatabase=true;attach();}}).catch(()=>{});
+   })().then(found=>{if(found&&!stopped){hasDatabase=true;attach();}}).catch(()=>{}).finally(()=>{
+    probing=false;
+    if(probeAgain){probeAgain=false;if(timer===undefined)discover();}
+   });
+  };
+  const wakeVisibility=()=>{if(win.document.hidden){if(timer!==undefined)close();}else discover();};
+  const wakeClose=()=>{if(timer!==undefined)close();};
+  const wakeStorage=(event:StorageEvent)=>{if(event.key===marker||event.key?.startsWith(prefix))discover();};
+  win.addEventListener("online",discover);win.addEventListener("pageshow",discover);
+  win.addEventListener("pagehide",wakeClose);win.addEventListener("storage",wakeStorage);
+  win.document.addEventListener("visibilitychange",wakeVisibility);
+  discover();
   return ()=>{
-   stopped=true;if(timer===undefined)return;
-   win.clearInterval(timer);win.removeEventListener("online",open);win.removeEventListener("pageshow",open);
-   win.removeEventListener("pagehide",close);win.document.removeEventListener("visibilitychange",visibility);
+   stopped=true;if(timer!==undefined)win.clearInterval(timer);
+   win.removeEventListener("online",discover);win.removeEventListener("pageshow",discover);
+   win.removeEventListener("pagehide",wakeClose);win.removeEventListener("storage",wakeStorage);
+   win.document.removeEventListener("visibilitychange",wakeVisibility);
   };
  }
  return {record,flush,watch};

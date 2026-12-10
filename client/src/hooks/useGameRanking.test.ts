@@ -129,3 +129,46 @@ it("honors a mode's partial wait without carrying over old failures", () => {
   expect(acceptedStartTiming(false,true,8,60)).toEqual({failures:9,delay:900000,hold:true});
   expect(acceptedStartTiming(true,false,2)).toEqual({failures:0,delay:60000,hold:false});
 });
+
+it("rediscovers a journal created after a quiet paused home and removes listeners on dispose", async () => {
+  const page = new EventTarget(), document = new EventTarget();
+  const rows = new Map<string,string>();
+  let names: {name:string}[] = [];
+  let release: (value:{name:string}[])=>void = ()=>{};
+  const first = new Promise<{name:string}[]>(resolve=>{release=resolve;});
+  const databases = vi.fn().mockReturnValueOnce(first).mockImplementation(async()=>names);
+  const interval = vi.fn(()=>1), cancel = vi.fn();
+  const win = Object.assign(page,{
+    document:Object.assign(document,{hidden:false}),
+    location:{origin:"https://chameleonjp-lab.github.io",pathname:"/sabasaba/"},
+    indexedDB:{databases}, setInterval:interval, clearInterval:cancel,
+    navigator:{onLine:true},
+    localStorage:{get length(){return rows.size;},key:(i:number)=>[...rows.keys()][i]??null,
+      getItem:(key:string)=>rows.get(key)??null,setItem:(key:string,value:string)=>rows.set(key,value),
+      removeItem:(key:string)=>rows.delete(key)},
+  }) as unknown as Window;
+  const claim = vi.fn(async()=>null);
+  const rpc = vi.fn(async()=>({status:"accepted"}));
+  const client=createAnonymousStartBatch(win,rpc,Date.now,()=>({
+    append:async()=>{},claim,settle:async()=>{},
+  }));
+  const dispose=client.watch();
+  expect(databases).toHaveBeenCalledTimes(1);
+  expect(interval).not.toHaveBeenCalled();
+  expect(claim).not.toHaveBeenCalled();
+  names=[{name:"sabasaba-anonymous-start-v1:normal"}];
+  page.dispatchEvent(new Event("online"));
+  page.dispatchEvent(new Event("pageshow"));
+  release([]);
+  await new Promise(resolve=>setTimeout(resolve,0));
+  expect(databases).toHaveBeenCalledTimes(2);
+  expect(interval).toHaveBeenCalledTimes(1);
+  expect(claim).toHaveBeenCalledTimes(2);
+  expect(rpc).not.toHaveBeenCalled();
+  dispose();
+  expect(cancel).toHaveBeenCalledWith(1);
+  page.dispatchEvent(new Event("online"));
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(databases).toHaveBeenCalledTimes(2);
+  expect(claim).toHaveBeenCalledTimes(2);
+});
