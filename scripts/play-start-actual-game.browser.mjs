@@ -26,7 +26,8 @@ try {
    const slug='sabasaba_'+mode,backup='chameleonjp-lab:pre-client-start-backup:v1:'+slug;
    const context=await browser.newContext({viewport:{width:402,height:700},locale:'ja-JP',serviceWorkers:'block'});
    const received=[],unexpected=[],errors=[];
-   let onlineModule=false,failedImports=0;
+   let onlineModule=false,failedImports=0,allowRecovery;
+   const recoveryGate=new Promise(resolve=>{allowRecovery=resolve;});
    await context.routeWebSocket('**/*',socket=>socket.close());
    await context.exposeFunction('fixtureCapture',(slug,options)=>{received.push({slug,...options});return true;});
    await context.addInitScript(()=>{
@@ -45,6 +46,7 @@ try {
      }
      if(u.pathname==='/chameleonjp_lab/play-start.js'){
        if(!onlineModule){failedImports++;return route.abort();}
+       await recoveryGate;
        return route.fulfill({contentType:'text/javascript',body:'export const recordPlayStart=Object.assign(fixtureCapture,{batchOnlyProtocol:1,durable:fixtureCapture});'});
      }
      if(!u.pathname.startsWith(base))return route.abort();
@@ -57,7 +59,7 @@ try {
    const load=async()=>{
      const p=await context.newPage();
      p.on('pageerror',e=>errors.push(e.message));
-     await p.goto(origin+base);
+     await p.goto(origin+base,{waitUntil:'domcontentloaded'});
      await p.getByTestId('start-run').waitFor();
      return p;
    };
@@ -91,6 +93,12 @@ try {
    await play.close();
    onlineModule=true;
    const opened=await load();
+   const otherMode=mode==='normal'?'endless':'normal';
+   const otherButton=opened.getByTestId('mode-'+otherMode);
+   await otherButton.click();
+   assert.equal(await otherButton.getAttribute('aria-checked'),'true');
+   assert.equal(received.length,0,'the mock has not acknowledged anything yet');
+   allowRecovery();
    await waitFor(()=>received.length,n=>n>=1);
    assert.deepEqual(received,[{...original,legacyOwned:true}]);
    await waitFor(()=>stored(opened),rows=>rows.length===0);
@@ -99,7 +107,7 @@ try {
    await opened.waitForTimeout(200);
    assert.equal(received.length,1);
    assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
-   console.log(engine.name()+' '+mode+': actual packaged battle, countdown 0; one original receipt recovered on home without replay');
+   console.log(engine.name()+' '+mode+': actual packaged battle, countdown 0; one original receipt recovered with the other mode selected, without replay');
    await context.close();
  }
 }finally{await browser.close();}
