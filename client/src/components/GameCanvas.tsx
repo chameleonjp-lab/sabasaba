@@ -600,7 +600,7 @@ export default function GameCanvas() {
       return;
     }
     const slug = activeMode === "normal" ? "sabasaba_normal" : "sabasaba_endless";
-    const playCounterUrl = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
+    const playCounterUrl = (globalThis.location?.origin === "https://chameleonjp.com" ? "https://chameleonjp.com/chameleonjp_lab/play-start.js" : "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js");
     void import(/* @vite-ignore */ playCounterUrl).then(module => module.recordPlayStart(slug)).catch(() => {});
   }, [previewAutostart, runStarted, sceneReady, countdownRemaining, snapshot.phase, snapshot.mode, activeMode, beginRankingRun]);
 
