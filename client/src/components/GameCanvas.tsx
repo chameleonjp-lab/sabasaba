@@ -1,3 +1,4 @@
+import { createSabasabaLegacyStartCapture } from "@/hooks/start-capture.mjs";
 import {RankingSubmissionError} from "@/hooks/useGameRanking";
 import {ResultCause} from "./ResultCause";
 import { readRankingForRun } from "@/hooks/rankingRead";
@@ -430,6 +431,21 @@ export default function GameCanvas() {
     return () => window.clearInterval(timer);
   }, [countdownIsActive, finishRunCountdown]);
 
+  const legacyStartRef = useRef<Record<GameMode, ReturnType<typeof createSabasabaLegacyStartCapture>> | null>(null);
+  useEffect(() => {
+    if (previewAutostart) return;
+    const captures = {
+      normal: createSabasabaLegacyStartCapture({ slug: "sabasaba_normal" }),
+      endless: createSabasabaLegacyStartCapture({ slug: "sabasaba_endless" }),
+    };
+    legacyStartRef.current = captures;
+    return () => {
+      captures.normal.dispose();
+      captures.endless.dispose();
+      if (legacyStartRef.current === captures) legacyStartRef.current = null;
+    };
+  }, [previewAutostart]);
+
   const anonymousBatchRef=useRef<ReturnType<typeof createAnonymousStartBatch>|null>(null);
   useEffect(()=>{
     if(previewAutostart||!window.indexedDB)return;
@@ -578,6 +594,11 @@ export default function GameCanvas() {
     // An outbox-owned start never also sends through the common old path.
     // Named starts deliberately remain on the existing verified proof route.
     if(explicitAnonymous && anonymousBatchRef.current?.record(activeMode,Date.now()))return;
+    const legacy = legacyStartRef.current?.[activeMode];
+    if (legacy?.enabled) {
+      legacy.recordStart();
+      return;
+    }
     const slug = activeMode === "normal" ? "sabasaba_normal" : "sabasaba_endless";
     const playCounterUrl = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
     void import(/* @vite-ignore */ playCounterUrl).then(module => module.recordPlayStart(slug)).catch(() => {});
