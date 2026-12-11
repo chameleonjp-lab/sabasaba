@@ -45,6 +45,19 @@ try {
  await foreign.goto(origin+"/not-sabasaba/");await foreign.waitForFunction(()=>window.capture);
  assert.equal(await foreign.evaluate(()=>window.capture.enabled),false);
  await foreign.close();
+ const home=await context.newPage();
+ await home.goto(same);await home.waitForFunction(()=>window.capture);
+ const existed=await home.evaluate(name=>new Promise((resolve,reject)=>{
+   let absent=false;
+   const req=indexedDB.open(name,1);
+   req.onupgradeneeded=()=>{absent=true;req.transaction.abort();};
+   req.onerror=()=>absent?resolve(false):reject(req.error);
+   req.onsuccess=()=>{req.result.close();resolve(true);};
+ }),databaseName);
+ assert.equal(existed,false,'a visit without starting a game must not create a receipt database');
+ assert.equal(seen.length,0);
+ assert.equal(blockedImports,0,'an empty home does not load the shared collector');
+ await home.close();
  const first=await context.newPage();await first.goto(same);
  await first.waitForFunction(()=>window.capture);
  assert.equal(await first.evaluate(()=>window.capture.enabled),true,"published page should preserve a start before the shared module loads");
