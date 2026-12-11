@@ -10,7 +10,7 @@ const keyPrefix="chameleonjp-lab:pre-client-start:v1:"+slug+":";
 const databaseName="chameleonjp-lab:pre-client-start-backup:v1:"+slug;
 const expected=1796914799000;
 const sourceFiles=new Set(["start-capture.mjs","start-handoff.mjs","start-backup.mjs"]);
-const browser=await engine.launch(engine===chromium&&process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH,args:["--no-sandbox"]}:{});
+const browser=await engine.launch(engine===chromium&&process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH,args:["--no-sandbox"]}:{executablePath:process.env.WEBKIT_PATH});
 try {
  const context=await browser.newContext({serviceWorkers:"block"});
  const seen=[];
@@ -143,6 +143,53 @@ try {
  await samePage.clock.runFor(60000);
  assert.equal(seen.length,afterAck+1);
  console.log(engine.name()+": separate open-tab start recovered after 15s with no page reopen or network event");
+ await samePage.close();
+ up=false;
+ const beforeStorage=blockedImports, prior=seen.length;
+ const withReceipt=await context.newPage();await withReceipt.goto(same);await withReceipt.waitForFunction(()=>window.capture);
+ await withReceipt.evaluate(at=>{Date.now=()=>at;window.capture.recordStart();},expected);
+ for(let i=0;i<100&&blockedImports===beforeStorage;i++)await new Promise(r=>setTimeout(r,20));
+ assert.equal(blockedImports,beforeStorage+1);
+ const originalId=await withReceipt.evaluate(async databaseName=>{
+   const open=indexedDB.open(databaseName);
+   const db=await new Promise((resolve,reject)=>{open.onsuccess=()=>resolve(open.result);open.onerror=()=>reject(open.error);});
+   try {
+     const rows=await new Promise((resolve,reject)=>{
+       const r=db.transaction('receipts').objectStore('receipts').getAll();
+       r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
+     });
+     return JSON.parse(rows[0]).id;
+   }finally{db.close();}
+ },databaseName);
+ await withReceipt.close();up=true;
+ const fault=await context.newPage();
+ await fault.addInitScript(()=>{
+   const original=window.indexedDB;let allow=false;
+   Object.defineProperty(window,'indexedDB',{configurable:true,get(){
+     if(!allow)throw new DOMException('temporary read denial','SecurityError');
+     return original;
+   }});
+   window.restoreIndexedDB=()=>{allow=true;};
+   const native=window.setTimeout.bind(window);
+   window.setTimeout=(fn,ms,...args)=>{
+     if(ms===15000&&!window.runStartStorageRetry){window.runStartStorageRetry=()=>fn(...args);return 0;}
+     return native(fn,ms,...args);
+   };
+ });
+ await fault.goto(same);await fault.waitForFunction(()=>window.capture);
+ await fault.waitForFunction(()=>typeof window.runStartStorageRetry==='function',null,{timeout:3500});
+ await fault.evaluate(()=>{window.restoreIndexedDB();window.dispatchEvent(new Event('online'));});
+ await fault.waitForTimeout(100);
+ assert.equal(seen.length,prior,'recovering storage or going online cannot bypass the current retry');
+ await fault.evaluate(()=>window.runStartStorageRetry());
+ for(let i=0;i<100&&seen.length===prior;i++)await new Promise(r=>setTimeout(r,20));
+ assert.equal(seen.length,prior+1);
+ assert.deepEqual(seen[prior],{slug,id:originalId,startedAt:expected,legacyOwned:true});
+ await fault.reload();await fault.waitForFunction(()=>window.capture);
+ await fault.evaluate(()=>{window.restoreIndexedDB();window.runStartStorageRetry?.();});
+ await fault.waitForTimeout(150);
+ assert.equal(seen.length,prior+1);
+ console.log(engine.name()+': temporary IndexedDB read denial on a cold reopen retries without minting IDs or losing the prior day');
 } finally {await browser.close();}
 
 async function verifyConcurrentRecovery() {
