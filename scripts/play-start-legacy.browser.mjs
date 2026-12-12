@@ -37,7 +37,7 @@ try {
    Date.now=()=>now;
    const set=Storage.prototype.setItem;
    Storage.prototype.setItem=function(k,v){
-    if(k.startsWith("chameleonjp-lab:pre-client-start:"))throw new DOMException("Test quota","QuotaExceededError");
+    if(!window.allowRecoveredLocalStart&&k.startsWith("chameleonjp-lab:pre-client-start:"))throw new DOMException("Test quota","QuotaExceededError");
     return set.call(this,k,v);
    };
  },expected);
@@ -203,6 +203,47 @@ try {
  await fault.waitForTimeout(150);
  assert.equal(seen.length,prior+1);
  console.log(engine.name()+': temporary IndexedDB read denial on a cold reopen retries without minting IDs or losing the prior day');
+ const recoveryId='d8d6e138-6b3c-409b-af7a-ae7a89da49d2';
+ const offlineStart=await context.newPage();
+ await offlineStart.addInitScript(id=>{
+   Object.defineProperty(navigator,"onLine",{configurable:true,value:false});
+   Object.defineProperty(window,"indexedDB",{configurable:true,get(){throw new DOMException("Temporary database denial","SecurityError");}});
+   Object.defineProperty(crypto,"randomUUID",{configurable:true,value:()=>id});
+   const set=window.setTimeout.bind(window);
+   window.setTimeout=(fn,ms,...args)=>{
+     if(ms===1000&&!window.runVolatileStorageRetry){window.runVolatileStorageRetry=()=>fn(...args);return 0;}
+     return set(fn,ms,...args);
+   };
+ },recoveryId);
+ await offlineStart.goto(same);await offlineStart.waitForFunction(()=>window.capture);
+ const priorCalls=seen.length, priorImports=blockedImports;
+ // The earlier page.clock installation can also affect new pages sharing
+ // the context. Set the intended instant at the actual start boundary.
+ const observedStart=await offlineStart.evaluate(at=>{
+   Date.now=()=>at;
+   const recordedAt=Date.now();
+   window.capture.recordStart();
+   return recordedAt;
+ },expected);
+ assert.equal(observedStart,expected);
+ await offlineStart.waitForFunction(()=>typeof window.runVolatileStorageRetry==="function",null,{timeout:3500});
+ const got=await offlineStart.evaluate(({key,expected})=>{
+   window.allowRecoveredLocalStart=true;
+   Date.now=()=>expected+30000;
+   window.runVolatileStorageRetry();
+   return JSON.parse(localStorage.getItem(key));
+ },{key:keyPrefix+recoveryId,expected});
+ assert.deepEqual(got,{slug,id:recoveryId,startedAt:expected});
+ await offlineStart.close();
+ const reloaded=await context.newPage();
+ await reloaded.addInitScript(()=>Object.defineProperty(navigator,"onLine",{configurable:true,value:false}));
+ await reloaded.goto(same);await reloaded.waitForFunction(()=>window.capture);
+ assert.deepEqual(await reloaded.evaluate(key=>JSON.parse(localStorage.getItem(key)),keyPrefix+recoveryId),got);
+ assert.equal(seen.length,priorCalls,'durability recovery cannot contact the collector while offline');
+ assert.equal(blockedImports,priorImports);
+ await reloaded.close();
+ console.log(engine.name()+': offline '+slug+' receipt persists on local recovery without network resume or new ID');
+
 } finally {await browser.close();}
 
 async function verifyConcurrentRecovery() {
@@ -242,3 +283,46 @@ async function verifyConcurrentRecovery() {
 
 await verifyConcurrentRecovery();
 console.log('Legacy IndexedDB stale-tab snapshot: one handoff, changed record retained.');
+
+async function verifyStorageOnlyRetry() {
+ for (const scenario of ['local','backup','collision','dispose','denied']) {
+  const id='f4e90183-372c-40dd-98ac-d32212f583b6';
+  const key=keyPrefix+id, original=JSON.stringify({id,slug,startedAt:expected});
+  const local=new Map(), database=new Map(), callbacks=new Map();
+  let readable=false, databaseUp=false, now=expected, imports=0, ticket=0;
+  const storage={
+   getItem(key){if(!readable)throw Error('blocked');return local.get(key)??null;},
+   setItem(key,raw){if(!readable)throw Error('blocked');local.set(key,raw);},
+  };
+  const backup={put(key,raw){if(!databaseUp)throw Error('blocked');database.set(key,raw);}};
+  const host={
+   location:{origin},navigator:{onLine:false},
+   setTimeout(fn,ms){callbacks.set(++ticket,{fn,ms});return ticket;},
+   clearTimeout(id){callbacks.delete(id);},
+  };
+  const helper=makeStartHandoff({
+   slug,host,storage,backup,enabled:true,newId:()=>id,now:()=>now,
+   load(){++imports;throw Error('unexpected network while offline');},
+  });
+  assert.equal(helper.recordStart(),null);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(callbacks.size,1);
+  const [[handle,retry]]=[...callbacks];
+  assert.equal(retry.ms,1000);
+  if(scenario==='dispose')helper.dispose();
+  readable=scenario==='local'||scenario==='collision'||scenario==='dispose';
+  databaseUp=scenario==='backup';
+  if(scenario==='collision')local.set(key,'different existing record');
+  now+=30_000;
+  if(callbacks.delete(handle))retry.fn();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(imports,0);
+  assert.equal(local.get(key),scenario==='local'?original:scenario==='collision'?'different existing record':undefined);
+  assert.equal(database.get(key),scenario==='backup'?original:undefined);
+  assert.equal(callbacks.size,scenario==='denied'?1:0);
+  if(scenario==='denied')assert.equal([...callbacks.values()][0].ms,2000);
+  helper.dispose();
+ }
+}
+await verifyStorageOnlyRetry();
+console.log('Storage-only retry: local / backup recovery, conflicts, disposal and throttled retries.');
