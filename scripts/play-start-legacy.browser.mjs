@@ -217,7 +217,15 @@ try {
  },recoveryId);
  await offlineStart.goto(same);await offlineStart.waitForFunction(()=>window.capture);
  const priorCalls=seen.length, priorImports=blockedImports;
- await offlineStart.evaluate(()=>window.capture.recordStart());
+ // The earlier page.clock installation can also affect new pages sharing
+ // the context. Set the intended instant at the actual start boundary.
+ const observedStart=await offlineStart.evaluate(at=>{
+   Date.now=()=>at;
+   const recordedAt=Date.now();
+   window.capture.recordStart();
+   return recordedAt;
+ },expected);
+ assert.equal(observedStart,expected);
  await offlineStart.waitForFunction(()=>typeof window.runVolatileStorageRetry==="function",null,{timeout:3500});
  const got=await offlineStart.evaluate(({key,expected})=>{
    window.allowRecoveredLocalStart=true;
