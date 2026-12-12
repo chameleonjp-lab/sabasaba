@@ -275,3 +275,46 @@ async function verifyConcurrentRecovery() {
 
 await verifyConcurrentRecovery();
 console.log('Legacy IndexedDB stale-tab snapshot: one handoff, changed record retained.');
+
+async function verifyStorageOnlyRetry() {
+ for (const scenario of ['local','backup','collision','dispose','denied']) {
+  const id='f4e90183-372c-40dd-98ac-d32212f583b6';
+  const key=keyPrefix+id, original=JSON.stringify({id,slug,startedAt:expected});
+  const local=new Map(), database=new Map(), callbacks=new Map();
+  let readable=false, databaseUp=false, now=expected, imports=0, ticket=0;
+  const storage={
+   getItem(key){if(!readable)throw Error('blocked');return local.get(key)??null;},
+   setItem(key,raw){if(!readable)throw Error('blocked');local.set(key,raw);},
+  };
+  const backup={put(key,raw){if(!databaseUp)throw Error('blocked');database.set(key,raw);}};
+  const host={
+   location:{origin},navigator:{onLine:false},
+   setTimeout(fn,ms){callbacks.set(++ticket,{fn,ms});return ticket;},
+   clearTimeout(id){callbacks.delete(id);},
+  };
+  const helper=makeStartHandoff({
+   slug,host,storage,backup,enabled:true,newId:()=>id,now:()=>now,
+   load(){++imports;throw Error('unexpected network while offline');},
+  });
+  assert.equal(helper.recordStart(),null);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(callbacks.size,1);
+  const [[handle,retry]]=[...callbacks];
+  assert.equal(retry.ms,1000);
+  if(scenario==='dispose')helper.dispose();
+  readable=scenario==='local'||scenario==='collision'||scenario==='dispose';
+  databaseUp=scenario==='backup';
+  if(scenario==='collision')local.set(key,'different existing record');
+  now+=30_000;
+  if(callbacks.delete(handle))retry.fn();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(imports,0);
+  assert.equal(local.get(key),scenario==='local'?original:scenario==='collision'?'different existing record':undefined);
+  assert.equal(database.get(key),scenario==='backup'?original:undefined);
+  assert.equal(callbacks.size,scenario==='denied'?1:0);
+  if(scenario==='denied')assert.equal([...callbacks.values()][0].ms,2000);
+  helper.dispose();
+ }
+}
+await verifyStorageOnlyRetry();
+console.log('Storage-only retry: local / backup recovery, conflicts, disposal and throttled retries.');
