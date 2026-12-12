@@ -5,7 +5,7 @@ import { makeStartHandoff } from "./start-handoff.mjs";
 // legacy start route: do not set batchMode or change ranking/API enrollment.
 export function createSabasabaLegacyStartCapture({ host = globalThis, slug } = {}) {
   const inactive = { enabled: false, recordStart: () => false, dispose: () => {} };
-  if (!["sabasaba_normal", "sabasaba_endless"].includes(slug) || host.location?.origin !== "https://chameleonjp-lab.github.io"
+  if (!["sabasaba_normal", "sabasaba_endless"].includes(slug) || !(host.location?.origin === "https://chameleonjp-lab.github.io" || host.location?.origin === "https://chameleonjp.com")
       || !["/sabasaba/", "/sabasaba/index.html"].includes(host.location?.pathname)
       || typeof host.crypto?.randomUUID !== "function") return inactive;
   // The storage getter itself can throw. Retain the same start in the
@@ -21,7 +21,7 @@ export function createSabasabaLegacyStartCapture({ host = globalThis, slug } = {
     slug, host, storage, enabled: true, backup: createStartBackup(host, slug),
     newId: () => host.crypto.randomUUID(), now: () => Date.now(),
     load(attempt) {
-      const path = "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js";
+      const path = host.location.origin + "/chameleonjp_lab/play-start.js";
       return import(/* @vite-ignore */ (attempt ? path + "?sabasaba-resume=" + attempt : path));
     },
   });

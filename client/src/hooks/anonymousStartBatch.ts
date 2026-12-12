@@ -128,7 +128,7 @@ function hasStoredStartDatabase(factory:IDBFactory,name:string):Promise<boolean>
 }
 
 export function createAnonymousStartBatch(win:Window,rpc:(p:AnonymousBatchPayload)=>Promise<unknown>,now=Date.now,createStore=modeStore){
- const isCanonical=()=>win.location.origin==="https://chameleonjp-lab.github.io"&&
+ const isCanonical=()=>(win.location.origin === "https://chameleonjp-lab.github.io" || win.location.origin === "https://chameleonjp.com")&&
    ["/sabasaba/","/sabasaba/index.html"].includes(win.location.pathname);
  const secure=()=>globalThis.crypto?.randomUUID?.()??"";
  const warn=(code:string)=>win.dispatchEvent(new CustomEvent("sabasaba-start-warning",{detail:{code}}));
