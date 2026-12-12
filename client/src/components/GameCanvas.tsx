@@ -46,7 +46,9 @@ const BEST_SCORE_STORAGE_KEY = "sabasaba-best-score-v2";
 const TUTORIAL_STORAGE_KEY = "sabasaba-tutorial-complete-v2";
 const RUN_COUNTDOWN_SECONDS = 3;
 const RUN_COUNTDOWN_DURATION_MS = RUN_COUNTDOWN_SECONDS * 1000;
-const EXPERIMENT_LAB_URL = "https://chameleonjp-lab.github.io/chameleonjp_lab/";
+const EXPERIMENT_LAB_URL = globalThis.location?.origin === "https://chameleonjp.com"
+  ? "https://chameleonjp.com/chameleonjp_lab/"
+  : "https://chameleonjp-lab.github.io/chameleonjp_lab/";
 const DEFAULT_PLAYER_SETTINGS: PlayerSettings = { stickOpacity: 0.56, cameraZoom: 1 };
 
 const readStorageWithMigration = (currentKey: string, legacyKeys: readonly string[] = []) => {
@@ -600,7 +602,7 @@ export default function GameCanvas() {
       return;
     }
     const slug = activeMode === "normal" ? "sabasaba_normal" : "sabasaba_endless";
-    const playCounterUrl = (globalThis.location?.origin === "https://chameleonjp.com" ? "https://chameleonjp.com/chameleonjp_lab/play-start.js" : "https://chameleonjp-lab.github.io/chameleonjp_lab/play-start.js");
+    const playCounterUrl = EXPERIMENT_LAB_URL + "play-start.js";
     void import(/* @vite-ignore */ playCounterUrl).then(module => module.recordPlayStart(slug)).catch(() => {});
   }, [previewAutostart, runStarted, sceneReady, countdownRemaining, snapshot.phase, snapshot.mode, activeMode, beginRankingRun]);
 

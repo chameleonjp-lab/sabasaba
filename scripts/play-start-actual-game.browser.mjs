@@ -8,7 +8,7 @@ const require=createRequire(import.meta.url);
 const {chromium,webkit}=require(process.env.PLAYWRIGHT_PACKAGE||'playwright');
 const engine=process.env.BROWSER_ENGINE==='webkit'?webkit:chromium;
 const root=resolve(process.env.GAME_PACKAGE||resolve(dirname(fileURLToPath(import.meta.url)),'../dist/public'));
-const origin='https://chameleonjp-lab.github.io', base='/sabasaba/';
+const origins=['https://chameleonjp-lab.github.io','https://chameleonjp.com'], base='/sabasaba/';
 const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.jpg':'image/jpeg','.woff2':'font/woff2'};
 const browser=await engine.launch(engine===chromium?{
   executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'],
@@ -22,7 +22,7 @@ async function waitFor(read,expected){
  assert.fail('fixture transition did not complete');
 }
 try {
- for(const mode of ['normal','endless']){
+ for(const origin of origins) for(const mode of ['normal','endless']){
    const slug='sabasaba_'+mode,backup='chameleonjp-lab:pre-client-start-backup:v1:'+slug;
    const context=await browser.newContext({viewport:{width:402,height:700},locale:'ja-JP',serviceWorkers:'block'});
    const received=[],unexpected=[],errors=[];
@@ -65,6 +65,8 @@ try {
    };
    const countDown=async p=>{
      await p.getByTestId('mode-'+mode).click();
+     assert.equal(await p.getByTestId('home-experiment-lab').getAttribute('href'),
+       origin+'/chameleonjp_lab/ranking.html?game='+slug);
      await p.getByTestId('start-run').click();
      await p.getByTestId('run-countdown').waitFor();
    };
@@ -106,8 +108,12 @@ try {
    await opened.getByTestId('start-run').waitFor();
    await opened.waitForTimeout(200);
    assert.equal(received.length,1);
+   await opened.goto(origin+base+'?result&mode='+mode,{waitUntil:'domcontentloaded'});
+   assert.equal(await opened.getByTestId('result-experiment-lab').getAttribute('href'),
+     origin+'/chameleonjp_lab/ranking.html?game='+slug);
+   assert.equal(received.length,1,'result preview must not count another play');
    assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
-   console.log(engine.name()+' '+mode+': actual packaged battle, countdown 0; one original receipt recovered with the other mode selected, without replay');
+   console.log(engine.name()+' '+origin+' '+mode+': actual packaged battle, countdown 0; one original receipt recovered with the other mode selected, without replay');
    await context.close();
  }
 }finally{await browser.close();}
