@@ -95,8 +95,9 @@ const getViewportCameraProfile = (width: number, height: number): ViewportCamera
   return { fov: 0.86, beta: 1, radiusScale: 1.07 };
 };
 
-export async function createGameScene(engine: Engine, canvas: HTMLCanvasElement, options: GameSceneOptions): Promise<GameHandle> {
+export async function createGameScene(engine: Engine, canvas: HTMLCanvasElement, options: GameSceneOptions, isCancelled: () => boolean): Promise<GameHandle> {
   await preloadSceneAssets();
+  if (isCancelled()) throw new DOMException("Cancelled scene startup", "AbortError");
   const scene = new Scene(engine);
   scene.clearColor = new Color4(0.012, 0.017, 0.021, 1);
   scene.ambientColor = new Color3(0.12, 0.11, 0.08);
