@@ -1071,7 +1071,7 @@ export default function GameCanvas() {
     let launchFrame = 0;
     const initializeScene = () => {
       if (cancelled) return;
-      void createGameScene(engine, canvas, sceneOptions).then((handle) => {
+      void createGameScene(engine, canvas, sceneOptions, () => cancelled).then((handle) => {
         if (cancelled) {
           handle.dispose();
           return;
